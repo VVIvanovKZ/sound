@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Звуковое дерево — разложение звука по частотам</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6a65; --line: #e3e1da;
+    --a: #2b6cb0; --b: #c0562b; --diff-up: #c0562b; --diff-down: #2b6cb0; --accent: #1d1d1b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 20px 16px 8px; max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--muted); }
+  main { max-width: 1100px; margin: 0 auto; padding: 8px 16px 40px; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  @media (min-width: 820px) { .grid.two { grid-template-columns: 1fr 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .card h2 { font-size: 16px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+  button, .filebtn { font: inherit; border: 1px solid var(--ink); background: var(--card); color: var(--ink); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+  button.primary { background: var(--ink); color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+  .filebtn input { display: none; }
+  label.ctl { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
+  select, input[type=number] { font: inherit; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); width: 110px; }
+  input[type=range] { width: 100%; }
+  .wave { width: 100%; height: 80px; display: block; background: #fbfaf7; border: 1px solid var(--line); border-radius: 6px; touch-action: none; }
+  .info { font-size: 13px; color: var(--muted); }
+  .status { font-size: 13px; color: var(--muted); min-height: 1.4em; }
+  .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  canvas.tree { display: block; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: right; vertical-align: top; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: var(--muted); }
+  .legend { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
+  .hidden { display: none; }
+  details summary { cursor: pointer; font-weight: 600; }
+  .note { font-size: 13px; color: var(--muted); background: #fbfaf7; border-left: 3px solid var(--line); padding: 8px 10px; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Звуковое дерево</h1>
+  <p>Берём маленький кусочек звука (например, «а»), раскладываем его по частотам с шагом в несколько герц и рисуем «рыбий скелет»: ствол — ось частот, длина каждой веточки — сила этой частоты. Ничего не обрезается: ни фильтров, ни шумоподавления.</p>
+</header>
+
+<main>
+  <div class="grid two">
+    <section class="card" id="slotA"></section>
+    <section class="card" id="slotB"></section>
+  </div>
+
+  <section class="card" style="margin-top:12px">
+    <h2>Настройки разложения</h2>
+    <div class="row">
+      <label class="ctl">Шаг, Гц
+        <select id="step"><option>1</option><option>2</option><option selected>5</option><option>10</option><option>20</option><option>50</option></select>
+      </label>
+      <label class="ctl">От, Гц <input type="number" id="fmin" value="20" min="0" step="1"></label>
+      <label class="ctl">До, Гц <input type="number" id="fmax" value="20000" min="100" step="100"></label>
+      <label class="ctl">Длина веток
+        <select id="scale"><option value="db" selected>в децибелах (видно тихое)</option><option value="lin">линейно (амплитуда)</option></select>
+      </label>
+      <label class="ctl">Диапазон, дБ <input type="number" id="dbrange" value="80" min="20" max="140" step="10"></label>
+      <label class="ctl">Ось частот
+        <select id="axis"><option value="log" selected>логарифмическая (обзор)</option><option value="lin">линейная, 1 ветка = 1 точка (детально)</option></select>
+      </label>
+    </div>
+    <div class="row">
+      <button class="primary" id="build" disabled>Построить дерево</button>
+      <span class="status" id="buildStatus">Сначала запишите или загрузите звук хотя бы в слот A.</span>
+    </div>
+  </section>
+
+  <section id="results" class="hidden">
+    <div class="card" style="margin-top:12px">
+      <h2><span class="dot" style="background:var(--a)"></span>Дерево A <span class="info" id="treeAinfo"></span></h2>
+      <div class="scroll"><canvas class="tree" id="treeA"></canvas></div>
+    </div>
+    <div class="card" style="margin-top:12px" id="cardB">
+      <h2><span class="dot" style="background:var(--b)"></span>Дерево B <span class="info" id="treeBinfo"></span></h2>
+      <div class="scroll"><canvas class="tree" id="treeB"></canvas></div>
+    </div>
+    <div class="card" style="margin-top:12px" id="cardDiff">
+      <h2>Разница B − A</h2>
+      <div class="scroll"><canvas class="tree" id="treeDiff"></canvas></div>
+      <p class="legend">Вверх (оранжевым) — частоты, которые в B сильнее, чем в A; вниз (синим) — те, что сильнее в A. Оба спектра сначала приведены к своему максимуму, поэтому общая громкость записи на разницу не влияет — сравнивается только «форма» звука.</p>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2>Цифры</h2>
+      <div style="overflow-x:auto"><table id="features"></table></div>
+      <p class="note" id="rhythmNote"></p>
+      <div class="row" style="margin-top:10px">
+        <button id="csv">Скачать таблицу частот (CSV)</button>
+        <button id="png">Скачать картинки (PNG)</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:12px">
+    <details>
+      <summary>Как это работает</summary>
+      <ol>
+        <li>Звук записывается без шумоподавления, эхоподавления и автоусиления (браузеру прямо сказано их выключить), чтобы ничего не потерять.</li>
+        <li>Из записи берётся выбранный кусок (по умолчанию самый громкий отрезок 0,5 с — обычно это и есть гласная).</li>
+        <li>Кусок умножается на окно Ханна и раскладывается быстрым преобразованием Фурье (БПФ) на тысячи синусоид. Для длинного куска спектры нескольких перекрывающихся окон усредняются (метод Уэлча) — так меньше случайной «ряби».</li>
+        <li>Энергия всех синусоид, попавших в полосу шириной в выбранный шаг (например, 4855–4860 Гц), складывается. Это и есть одна веточка.</li>
+        <li>Самая сильная веточка = 100 %, остальные — доля от неё. В режиме «дБ» 100 % = максимум, 0 % = на «Диапазон, дБ» тише максимума; так видны даже очень слабые компоненты.</li>
+        <li>Ветка рисуется зеркально вверх и вниз от ствола — получается скелет рыбы.</li>
+        <li>Отдельно считается огибающая громкости (как «дышит» звук) и её колебания с частотой 1–45 Гц — дельта, тета, альфа, бета, гамма. Сами такие частоты в звуке почти не слышны, но могут проявляться как медленные колебания громкости и тона.</li>
+      </ol>
+      <p class="muted">Реальная чёткость по частоте ограничена длиной куска: примерно 2 / длительность (для 0,5 с — около 4 Гц). Если выбрать шаг меньше, соседние ветки будут похожи друг на друга — программа это честно пишет над деревом.</p>
+    </details>
+  </section>
+</main>
+
+<script>
+"use strict";
+// ---------- общие утилиты ----------
+let audioCtx = null;
+function ctx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+const $ = (id) => document.getElementById(id);
+const fmtHz = (f) => f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 1 : 2).replace(/\.?0+$/, "") + " кГц" : Math.round(f) + " Гц";
+const nextPow2 = (n) => { let p = 1; while (p < n) p <<= 1; return p; };
+
+// БПФ (по месту, radix-2). re, im — Float64Array длины 2^k
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = i + k, b = a + len / 2;
+        const tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+        const ncr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = ncr;
+      }
+    }
+  }
+}
+
+// Спектр мощности куска: Уэлч, окно Ханна, разрешение бинов не хуже step/2
+function powerSpectrum(x, fs, step) {
+  const N = nextPow2(Math.max(2048, Math.ceil(2 * fs / step)));
+  let segLen, hop;
+  if (x.length >= 1.5 * N) { segLen = N; hop = N >> 1; } else { segLen = x.length; hop = segLen; }
+  const win = new Float64Array(segLen);
+  for (let i = 0; i < segLen; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (segLen - 1 || 1));
+  const P = new Float64Array(N / 2 + 1);
+  let count = 0;
+  for (let s = 0; s + segLen <= x.length; s += hop) {
+    const re = new Float64Array(N), im = new Float64Array(N);
+    let mean = 0;
+    for (let i = 0; i < segLen; i++) mean += x[s + i];
+    mean /= segLen;
+    for (let i = 0; i < segLen; i++) re[i] = (x[s + i] - mean) * win[i];
+    fft(re, im);
+    for (let k = 0; k <= N / 2; k++) P[k] += re[k] * re[k] + im[k] * im[k];
+    count++;
+  }
+  for (let k = 0; k < P.length; k++) P[k] /= count || 1;
+  return { P, N, segLen, segments: count };
+}
+
+// Сложить бины в полосы шириной step
+function toBands(spec, fs, step, fmin, fmax) {
+  const { P, N } = spec;
+  const nyq = fs / 2;
+  fmax = Math.min(fmax, nyq);
+  const nb = Math.max(1, Math.floor((fmax - fmin) / step));
+  const power = new Float64Array(nb);
+  const binHz = fs / N;
+  for (let k = 0; k < P.length; k++) {
+    const f = k * binHz;
+    if (f < fmin || f >= fmin + nb * step) continue;
+    power[Math.floor((f - fmin) / step)] += P[k];
+  }
+  // полосы уже бина (шаг < разрешения бина) — интерполяция, чтобы не было «дыр»
+  for (let b = 0; b < nb; b++) if (power[b] === 0) {
+    const f = fmin + (b + 0.5) * step, k = Math.min(P.length - 1, Math.round(f / binHz));
+    power[b] = P[k] * step / binHz;
+  }
+  let max = 0;
+  for (const v of power) if (v > max) max = v;
+  const db = new Float64Array(nb), amp = new Float64Array(nb);
+  for (let b = 0; b < nb; b++) {
+    const r = max > 0 ? power[b] / max : 0;
+    db[b] = r > 0 ? 10 * Math.log10(r) : -200;
+    amp[b] = Math.sqrt(r) * 100;
+  }
+  return { fmin, step, nb, power, db, amp, fmax: fmin + nb * step };
+}
+
+function percentOf(bands, b, scale, range) {
+  if (scale === "lin") return bands.amp[b];
+  return Math.max(0, Math.min(100, (bands.db[b] + range) / range * 100));
+}
+
+// Основной тон (высота голоса) — автокорреляция 60–1000 Гц
+function pitch(x, fs) {
+  const n = Math.min(x.length, Math.round(fs * 0.25));
+  const s = Math.floor((x.length - n) / 2);
+  const seg = x.subarray(s, s + n);
+  const minLag = Math.floor(fs / 1000), maxLag = Math.min(n - 1, Math.ceil(fs / 60));
+  let e0 = 0;
+  for (let i = 0; i < n; i++) e0 += seg[i] * seg[i];
+  if (e0 === 0) return null;
+  let best = 0, bestLag = 0;
+  const r = new Float64Array(maxLag + 2);
+  for (let lag = minLag; lag <= maxLag + 1 && lag < n; lag++) {
+    let acc = 0, ea = 0, eb = 0;
+    for (let i = 0; i + lag < n; i++) { acc += seg[i] * seg[i + lag]; ea += seg[i] * seg[i]; eb += seg[i + lag] * seg[i + lag]; }
+    r[lag] = acc / Math.sqrt(ea * eb || 1);
+  }
+  for (let lag = minLag + 1; lag <= maxLag; lag++) if (r[lag] > best && r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1]) { best = r[lag]; bestLag = lag; }
+  // берём самый короткий период с почти максимальной корреляцией (защита от удвоения периода)
+  for (let lag = minLag + 1; lag < bestLag; lag++) if (r[lag] > 0.9 * best && r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1]) { bestLag = lag; best = r[lag]; break; }
+  if (best < 0.45 || !bestLag) return { f0: null, clarity: best };
+  const a = r[bestLag - 1], b = r[bestLag], c = r[bestLag + 1];
+  const shift = (a - c) / (2 * (a - 2 * b + c) || 1);
+  return { f0: fs / (bestLag + shift), clarity: best };
+}
+
+// Огибающая громкости и её «ритмы» 1–45 Гц
+const RHYTHMS = [["дельта", 1, 4], ["тета", 4, 8], ["альфа", 8, 13], ["бета", 13, 30], ["гамма", 30, 45]];
+function envelopeRhythms(x, fs) {
+  const frame = Math.round(fs / 200); // 200 кадров в секунду
+  const m = Math.floor(x.length / frame);
+  if (m < 64) return null;
+  const env = new Float64Array(m);
+  for (let i = 0; i < m; i++) { let e = 0; for (let j = 0; j < frame; j++) { const v = x[i * frame + j]; e += v * v; } env[i] = Math.sqrt(e / frame); }
+  let mean = 0; for (const v of env) mean += v; mean /= m;
+  const N = nextPow2(Math.max(m, 1024));
+  const re = new Float64Array(N), im = new Float64Array(N);
+  for (let i = 0; i < m; i++) re[i] = (env[i] - mean) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (m - 1)));
+  fft(re, im);
+  const out = {}; let total = 0;
+  for (const [name, lo, hi] of RHYTHMS) {
+    let e = 0;
+    for (let k = 1; k < N / 2; k++) { const f = k * 200 / N; if (f >= lo && f < hi) e += re[k] * re[k] + im[k] * im[k]; }
+    out[name] = e; total += e;
+  }
+  for (const k in out) out[k] = total > 0 ? out[k] / total * 100 : 0;
+  out.depth = mean > 0 ? Math.sqrt(env.reduce((s, v) => s + (v - mean) ** 2, 0) / m) / mean * 100 : 0;
+  out.duration = x.length / fs;
+  return out;
+}
+
+function peaks(bands, count) {
+  const res = [], w = Math.max(2, Math.round(30 / bands.step));
+  for (let b = 0; b < bands.nb; b++) {
+    let ok = true;
+    for (let d = -w; d <= w && ok; d++) if (d && b + d >= 0 && b + d < bands.nb && bands.db[b + d] > bands.db[b]) ok = false;
+    if (ok) res.push(b);
+  }
+  res.sort((a, c) => bands.db[c] - bands.db[a]);
+  return res.slice(0, count);
+}
+
+function features(sel, bands) {
+  const { x, fs } = sel;
+  let rms = 0; for (const v of x) rms += v * v; rms = Math.sqrt(rms / x.length);
+  let tot = 0, cen = 0;
+  for (let b = 0; b < bands.nb; b++) { const f = bands.fmin + (b + 0.5) * bands.step; tot += bands.power[b]; cen += f * bands.power[b]; }
+  const ranges = [[0, 300], [300, 1000], [1000, 4000], [4000, 8000], [8000, 24000]];
+  const share = ranges.map(([lo, hi]) => {
+    let e = 0;
+    for (let b = 0; b < bands.nb; b++) { const f = bands.fmin + (b + 0.5) * bands.step; if (f >= lo && f < hi) e += bands.power[b]; }
+    return tot > 0 ? e / tot * 100 : 0;
+  });
+  return { rms, dbfs: 20 * Math.log10(rms || 1e-12), centroid: tot ? cen / tot : 0, share, ranges, pitch: pitch(x, fs), rhythm: envelopeRhythms(x, fs), peaks: peaks(bands, 10) };
+}
+
+// ---------- слоты A и B ----------
+const slots = {};
+function makeSlot(key, color) {
+  const el = $("slot" + key);
+  el.innerHTML = `
+    <h2><span class="dot" style="background:${color}"></span>Звук ${key}</h2>
+    <div class="row">
+      <button data-act="rec">● Записать</button>
+      <label class="filebtn">Загрузить файл<input type="file" accept="audio/*,video/*,.ogg,.oga,.opus,.wav,.mp3,.m4a,.flac,.webm"></label>
+      <button data-act="play" disabled>▶ Прослушать кусок</button>
+    </div>
+    <div class="status" data-role="status">Нет звука.</div>
+    <canvas class="wave" data-role="wave"></canvas>
+    <div class="row">
+      <label class="ctl" style="flex:1;min-width:140px">Начало куска, с: <b data-role="startv">0</b><input type="range" data-role="start" min="0" max="0" step="0.01" value="0" disabled></label>
+      <label class="ctl" style="flex:1;min-width:140px">Длина куска, мс: <b data-role="lenv">500</b><input type="range" data-role="len" min="50" max="3000" step="10" value="500" disabled></label>
+    </div>
+    <div class="row"><button data-act="auto" disabled>Найти самый громкий кусок</button><span class="info">или нажмите на волну, чтобы поставить начало</span></div>`;
+  const s = { key, color, el, buf: null, fs: 0, data: null, start: 0, len: 0.5, recorder: null };
+  slots[key] = s;
+  const q = (sel) => el.querySelector(sel);
+  s.status = q('[data-role=status]'); s.wave = q('[data-role=wave]');
+  s.startIn = q('[data-role=start]'); s.lenIn = q('[data-role=len]');
+  q('[data-act=rec]').onclick = () => toggleRecord(s, q('[data-act=rec]'));
+  q('input[type=file]').onchange = (e) => e.target.files[0] && loadBlob(s, e.target.files[0], e.target.files[0].name);
+  q('[data-act=play]').onclick = () => playSel(s);
+  q('[data-act=auto]').onclick = () => { autoSelect(s); refreshSlot(s); };
+  s.startIn.oninput = () => { s.start = +s.startIn.value; refreshSlot(s); };
+  s.lenIn.oninput = () => { s.len = +s.lenIn.value / 1000; clampSel(s); refreshSlot(s); };
+  s.wave.addEventListener("pointerdown", (e) => {
+    if (!s.data) return;
+    const r = s.wave.getBoundingClientRect();
+    s.start = (e.clientX - r.left) / r.width * s.data.length / s.fs - s.len / 2;
+    clampSel(s); refreshSlot(s);
+  });
+  s.btns = el.querySelectorAll("button[data-act=play],button[data-act=auto]");
+  return s;
+}
+
+async function toggleRecord(s, btn) {
+  if (s.recorder) { s.recorder.stop(); return; }
+  try {
+    ctx();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    const chunks = [];
+    const rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      s.recorder = null; btn.textContent = "● Записать"; btn.classList.remove("primary");
+      loadBlob(s, new Blob(chunks, { type: rec.mimeType }), "запись с микрофона");
+    };
+    rec.start(); s.recorder = rec;
+    btn.textContent = "■ Остановить"; btn.classList.add("primary");
+    s.status.textContent = "Идёт запись… Протяните звук «а» 2–3 секунды.";
+  } catch (err) {
+    s.status.textContent = "Не удалось включить микрофон: " + err.message;
+  }
+}
+
+async function loadBlob(s, blob, name) {
+  s.status.textContent = "Читаю звук…";
+  try {
+    const ab = await blob.arrayBuffer();
+    const buf = await ctx().decodeAudioData(ab);
+    const n = buf.length, ch = buf.numberOfChannels, data = new Float32Array(n);
+    for (let c = 0; c < ch; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) data[i] += d[i] / ch; }
+    Object.assign(s, { buf, fs: buf.sampleRate, data, name });
+    s.startIn.max = Math.max(0, n / s.fs - 0.05).toFixed(2);
+    s.lenIn.max = Math.min(5000, Math.round(n / s.fs * 1000));
+    s.startIn.disabled = s.lenIn.disabled = false;
+    s.btns.forEach((b) => (b.disabled = false));
+    autoSelect(s); refreshSlot(s);
+    $("build").disabled = !slots.A.data;
+    $("buildStatus").textContent = slots.A.data ? (slots.B.data ? "Готово к сравнению A и B." : "Можно строить. Для сравнения добавьте звук B.") : "Добавьте звук в слот A.";
+  } catch (err) {
+    s.status.textContent = "Не получилось прочитать файл (" + err.message + "). Попробуйте WAV, MP3 или M4A.";
+  }
+}
+
+function clampSel(s) {
+  if (!s.data) return;
+  const dur = s.data.length / s.fs;
+  s.len = Math.min(s.len, dur);
+  s.start = Math.max(0, Math.min(s.start, dur - s.len));
+}
+
+function autoSelect(s) {
+  const win = Math.round(s.len * s.fs), x = s.data;
+  if (win >= x.length) { s.start = 0; clampSel(s); return; }
+  const hop = Math.max(1, Math.round(s.fs * 0.01));
+  let e = 0; for (let i = 0; i < win; i++) e += x[i] * x[i];
+  let best = e, bestI = 0;
+  for (let i = hop; i + win <= x.length; i += hop) {
+    for (let j = i - hop; j < i; j++) e -= x[j] * x[j];
+    for (let j = i - hop + win; j < i + win; j++) e += x[j] * x[j];
+    if (e > best) { best = e; bestI = i; }
+  }
+  s.start = bestI / s.fs; clampSel(s);
+}
+
+function selection(s) {
+  const a = Math.round(s.start * s.fs), b = Math.min(s.data.length, a + Math.round(s.len * s.fs));
+  return { x: s.data.subarray(a, b), fs: s.fs };
+}
+
+function refreshSlot(s) {
+  s.startIn.value = s.start; s.lenIn.value = Math.round(s.len * 1000);
+  s.el.querySelector('[data-role=startv]').textContent = s.start.toFixed(2);
+  s.el.querySelector('[data-role=lenv]').textContent = Math.round(s.len * 1000);
+  const dur = s.data.length / s.fs;
+  s.status.textContent = `${s.name}: ${dur.toFixed(2)} с, ${s.fs} Гц. Кусок: ${s.start.toFixed(2)}–${(s.start + s.len).toFixed(2)} с.`;
+  const c = s.wave, dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = c.clientWidth || 300, H = c.clientHeight || 80;
+  c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const x = s.data, per = x.length / W;
+  g.fillStyle = s.color + "22";
+  g.fillRect(s.start / dur * W, 0, s.len / dur * W, H);
+  g.strokeStyle = s.color; g.beginPath();
+  for (let px = 0; px < W; px++) {
+    let lo = 1, hi = -1;
+    for (let i = Math.floor(px * per); i < Math.floor((px + 1) * per); i++) { if (x[i] < lo) lo = x[i]; if (x[i] > hi) hi = x[i]; }
+    if (hi < lo) continue;
+    g.moveTo(px + 0.5, H / 2 - hi * H / 2); g.lineTo(px + 0.5, H / 2 - lo * H / 2 + 0.5);
+  }
+  g.stroke();
+}
+
+function playSel(s) {
+  const a = ctx(), src = a.createBufferSource();
+  src.buffer = s.buf; src.connect(a.destination);
+  src.start(0, s.start, s.len);
+}
+
+// ---------- рисование дерева ----------
+function axisMapper(fmin, fmax, W, mode) {
+  const L = 50, R = 30, w = W - L - R;
+  const lo = Math.max(fmin, 10);
+  if (mode === "log") return (f) => L + (Math.log(Math.max(f, lo)) - Math.log(lo)) / (Math.log(fmax) - Math.log(lo)) * w;
+  return (f) => L + (f - fmin) / (fmax - fmin) * w;
+}
+
+function canvasSize(nb, mode) {
+  const wrapW = Math.max(300, $("results").clientWidth - 30);
+  if (mode === "lin") return { W: Math.max(wrapW, nb + 80), H: 360, dpr: 1 };
+  return { W: wrapW, H: 360, dpr: Math.min(2, window.devicePixelRatio || 1) };
+}
+
+function prepCanvas(c, W, H, dpr) {
+  c.width = W * dpr; c.height = H * dpr; c.style.width = W + "px"; c.style.height = H + "px";
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+  g.font = "11px system-ui, sans-serif"; g.textBaseline = "middle";
+  return g;
+}
+
+function ticksFor(fmin, fmax, mode, W) {
+  const all = mode === "log" ? [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]
+    : (() => { const span = fmax - fmin, st = [100, 200, 500, 1000, 2000][Math.min(4, Math.max(0, Math.floor(Math.log10(span / (W / 70)) * 2) - 3))] || 1000; const t = []; for (let f = Math.ceil(fmin / st) * st; f <= fmax; f += st) t.push(f); return t; })();
+  return all.filter((f) => f >= fmin && f <= fmax);
+}
+
+// значения веток по пикселям (в лог-режиме несколько полос попадают в один пиксель — берём максимум)
+function columns(bands, val, X) {
+  const cols = new Map();
+  for (let b = 0; b < bands.nb; b++) {
+    const px = Math.round(X(bands.fmin + (b + 0.5) * bands.step));
+    const v = val(b);
+    const cur = cols.get(px);
+    if (cur === undefined || Math.abs(v) > Math.abs(cur)) cols.set(px, v);
+  }
+  return cols;
+}
+
+function drawTree(c, bands, color, opts, title) {
+  const { W, H, dpr } = canvasSize(bands.nb, opts.axis);
+  const g = prepCanvas(c, W, H, dpr);
+  const X = axisMapper(bands.fmin, bands.fmax, W, opts.axis);
+  const mid = H / 2, half = H / 2 - 46;
+  const val = (b) => percentOf(bands, b, opts.scale, opts.range);
+  // ветки
+  g.strokeStyle = color; g.globalAlpha = opts.axis === "lin" ? 0.9 : 0.75; g.lineWidth = 1;
+  g.beginPath();
+  for (const [px, v] of columns(bands, val, X)) { const h = v / 100 * half; g.moveTo(px + 0.5, mid - h); g.lineTo(px + 0.5, mid + h); }
+  g.stroke(); g.globalAlpha = 1;
+  // ствол
+  g.strokeStyle = "#1d1d1b"; g.lineWidth = 2; g.beginPath(); g.moveTo(X(bands.fmin), mid); g.lineTo(X(bands.fmax), mid); g.stroke(); g.lineWidth = 1;
+  // шкала процентов
+  g.fillStyle = "#6b6a65"; g.textAlign = "right";
+  for (const p of [100, 50]) { const h = p / 100 * half; g.fillText(p + "%", 44, mid - h); g.fillText(p + "%", 44, mid + h); g.strokeStyle = "#eeece6"; g.beginPath(); g.moveTo(48, mid - h); g.lineTo(W - 30, mid - h); g.moveTo(48, mid + h); g.lineTo(W - 30, mid + h); g.stroke(); }
+  // подписи частот на нижнем краю
+  g.textAlign = "center";
+  let lastTick = -1e9;
+  for (const f of ticksFor(bands.fmin, bands.fmax, opts.axis, W)) { const px = X(f); if (px - lastTick < 48) continue; lastTick = px; g.fillStyle = "#6b6a65"; g.fillText(fmtHz(f), px, H - 10); g.strokeStyle = "#d7d4cb"; g.beginPath(); g.moveTo(px, H - 20); g.lineTo(px, H - 26); g.stroke(); }
+  // подписи пиков (всегда видны)
+  // самые сильные пики подписываются в 3 ряда; если места нет — подпись пропускается (все 10 есть в таблице)
+  const rowsEnd = [-1e9, -1e9, -1e9];
+  g.textAlign = "left";
+  for (const b of opts.peaks) {
+    const f = bands.fmin + (b + 0.5) * bands.step, px = X(f), v = val(b);
+    const text = `${Math.round(f)} Гц · ${v.toFixed(0)}%`, tw = g.measureText(text).width;
+    const tx = Math.min(px - tw / 2, W - tw - 4);
+    const row = rowsEnd.findIndex((e) => e + 6 < tx);
+    if (row < 0) continue;
+    rowsEnd[row] = tx + tw;
+    const y = 10 + row * 13;
+    g.fillStyle = "#1d1d1b"; g.fillText(text, tx, y);
+    g.strokeStyle = "#1d1d1b40"; g.beginPath(); g.moveTo(px + 0.5, y + 6); g.lineTo(px + 0.5, mid - v / 100 * half - 2); g.stroke();
+  }
+  return title;
+}
+
+function drawDiff(c, A, B, opts) {
+  const { W, H, dpr } = canvasSize(A.nb, opts.axis);
+  const g = prepCanvas(c, W, H, dpr);
+  const X = axisMapper(A.fmin, A.fmax, W, opts.axis);
+  const mid = H / 2, half = H / 2 - 30;
+  const lim = 30; // ±30 дБ = полная длина
+  const val = (b) => Math.max(-lim, Math.min(lim, Math.max(B.db[b], -opts.range) - Math.max(A.db[b], -opts.range)));
+  const cols = columns(A, val, X);
+  for (const [color, sign] of [["#c0562b", 1], ["#2b6cb0", -1]]) {
+    g.strokeStyle = color; g.beginPath();
+    for (const [px, v] of cols) if (v * sign > 0) { g.moveTo(px + 0.5, mid); g.lineTo(px + 0.5, mid - v / lim * half); }
+    g.stroke();
+  }
+  g.strokeStyle = "#1d1d1b"; g.lineWidth = 2; g.beginPath(); g.moveTo(X(A.fmin), mid); g.lineTo(X(A.fmax), mid); g.stroke(); g.lineWidth = 1;
+  g.fillStyle = "#6b6a65"; g.textAlign = "right";
+  g.fillText("+" + lim + " дБ", 46, mid - half); g.fillText("−" + lim + " дБ", 46, mid + half); g.fillText("0", 46, mid);
+  g.textAlign = "center";
+  let lastTick = -1e9;
+  for (const f of ticksFor(A.fmin, A.fmax, opts.axis, W)) { const px = X(f); if (px - lastTick < 48) continue; lastTick = px; g.fillText(fmtHz(f), px, H - 8); }
+  g.textAlign = "left"; g.fillStyle = "#c0562b"; g.fillText("сильнее в B ↑", 52, 12); g.fillStyle = "#2b6cb0"; g.fillText("сильнее в A ↓", 52, H - 22);
+}
+
+// ---------- построение ----------
+let last = null;
+function build() {
+  const opts = {
+    step: +$("step").value, fmin: Math.max(0, +$("fmin").value), fmax: +$("fmax").value,
+    scale: $("scale").value, range: Math.max(20, +$("dbrange").value), axis: $("axis").value,
+  };
+  if (opts.fmax <= opts.fmin + opts.step) { $("buildStatus").textContent = "«До» должно быть больше «От»."; return; }
+  $("buildStatus").textContent = "Считаю…";
+  $("results").classList.remove("hidden");
+  setTimeout(() => {
+    const out = {};
+    for (const k of ["A", "B"]) {
+      const s = slots[k];
+      if (!s.data) continue;
+      const sel = selection(s);
+      const spec = powerSpectrum(sel.x, sel.fs, opts.step);
+      const bands = toBands(spec, sel.fs, opts.step, opts.fmin, opts.fmax);
+      const feat = features(sel, bands);
+      const realRes = 2 / (spec.segLen / sel.fs);
+      out[k] = { sel, spec, bands, feat, realRes };
+      drawTree($("tree" + k), bands, s.color, { ...opts, peaks: feat.peaks.slice(0, 8) });
+      $("tree" + k + "info").textContent = `${bands.nb} веток по ${opts.step} Гц, ${fmtHz(bands.fmin)}–${fmtHz(bands.fmax)}; реальная чёткость ≈ ${realRes.toFixed(1)} Гц` + (realRes > opts.step * 1.5 ? " (кусок короткий — соседние ветки похожи)" : "") + (spec.segments > 1 ? `; усреднено окон: ${spec.segments}` : "");
+    }
+    const hasB = !!out.B && out.B.bands.nb === out.A.bands.nb;
+    $("cardB").classList.toggle("hidden", !out.B);
+    $("cardDiff").classList.toggle("hidden", !hasB);
+    if (hasB) drawDiff($("treeDiff"), out.A.bands, out.B.bands, opts);
+    renderTable(out, opts, hasB);
+    last = { out, opts };
+    $("buildStatus").textContent = "Готово.";
+  }, 20);
+}
+
+function corr(a, b, floor) {
+  let n = a.length, ma = 0, mb = 0;
+  const A = Array.from(a, (v) => Math.max(v, -floor)), B = Array.from(b, (v) => Math.max(v, -floor));
+  for (let i = 0; i < n; i++) { ma += A[i]; mb += B[i]; } ma /= n; mb /= n;
+  let s = 0, sa = 0, sb = 0;
+  for (let i = 0; i < n; i++) { s += (A[i] - ma) * (B[i] - mb); sa += (A[i] - ma) ** 2; sb += (B[i] - mb) ** 2; }
+  return s / Math.sqrt(sa * sb || 1);
+}
+
+function renderTable(out, opts, hasB) {
+  const keys = ["A", "B"].filter((k) => out[k]);
+  const head = `<tr><th>Показатель</th>${keys.map((k) => `<th style="color:${slots[k].color}">${k}</th>`).join("")}</tr>`;
+  const row = (name, fn) => `<tr><td>${name}</td>${keys.map((k) => `<td>${fn(out[k])}</td>`).join("")}</tr>`;
+  let h = head;
+  h += row("Длина куска", (o) => (o.sel.x.length / o.sel.fs * 1000).toFixed(0) + " мс");
+  h += row("Громкость куска", (o) => o.feat.dbfs.toFixed(1) + " дБ");
+  h += row("Высота голоса (основной тон)", (o) => o.feat.pitch && o.feat.pitch.f0 ? o.feat.pitch.f0.toFixed(1) + " Гц" : "не определена");
+  h += row("Центр тяжести спектра («яркость»)", (o) => Math.round(o.feat.centroid) + " Гц");
+  out[keys[0]].feat.ranges.forEach(([lo, hi], i) => { h += row(`Доля энергии ${fmtHz(lo)}–${fmtHz(Math.min(hi, 20000))}`, (o) => o.feat.share[i].toFixed(1) + " %"); });
+  h += row("10 самых сильных частот", (o) => o.feat.peaks.map((b) => `${Math.round(o.bands.fmin + (b + 0.5) * o.bands.step)}&nbsp;Гц&nbsp;(${percentOf(o.bands, b, opts.scale, opts.range).toFixed(0)}%)`).join("<br>"));
+  h += row("Глубина колебаний громкости", (o) => o.feat.rhythm ? o.feat.rhythm.depth.toFixed(1) + " %" : "—");
+  for (const [name, lo, hi] of RHYTHMS) h += row(`Ритм огибающей: ${name} ${lo}–${hi} Гц`, (o) => o.feat.rhythm ? o.feat.rhythm[name].toFixed(1) + " %" : "—");
+  if (hasB) {
+    const r = corr(out.A.bands.db, out.B.bands.db, opts.range);
+    h += `<tr><td><b>Похожесть формы спектров A и B</b></td><td colspan="2"><b>${(r * 100).toFixed(1)} %</b> <span class="muted">(100 % — одинаковые)</span></td></tr>`;
+  }
+  $("features").innerHTML = h;
+  const minDur = Math.min(...keys.map((k) => out[k].sel.x.length / out[k].sel.fs));
+  $("rhythmNote").textContent = "Ритмы огибающей показывают, как медленно колеблется громкость звука внутри куска (доля от всех таких колебаний 1–45 Гц). " +
+    (minDur < 1.5 ? `Для них кусок лучше брать от 1,5–2 секунд — сейчас ${minDur.toFixed(2)} с, поэтому медленные ритмы (дельта, тета) посчитаны грубо.` : "Длины куска для них достаточно.");
+}
+
+function downloadCSV() {
+  if (!last) return;
+  const { out } = last, keys = ["A", "B"].filter((k) => out[k]);
+  const A = out.A.bands;
+  let csv = "частота_от_Гц;частота_до_Гц;" + keys.map((k) => `${k}_дБ;${k}_процент_амплитуды`).join(";") + "\n";
+  for (let b = 0; b < A.nb; b++) {
+    const lo = A.fmin + b * A.step;
+    csv += `${lo};${lo + A.step};` + keys.map((k) => { const B = out[k].bands; return b < B.nb ? `${B.db[b].toFixed(2)};${B.amp[b].toFixed(3)}` : ";"; }).join(";") + "\n";
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" }));
+  a.download = "zvukovoe-derevo.csv"; a.click();
+}
+
+function downloadPNG() {
+  for (const id of ["treeA", "treeB", "treeDiff"]) {
+    const c = $(id);
+    if (c.closest(".hidden") || !c.width) continue;
+    const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = id + ".png"; a.click();
+  }
+}
+
+makeSlot("A", "#2b6cb0");
+makeSlot("B", "#c0562b");
+$("build").onclick = build;
+$("csv").onclick = downloadCSV;
+$("png").onclick = downloadPNG;
+window.addEventListener("resize", () => { for (const k in slots) if (slots[k].data) refreshSlot(slots[k]); });
+</script>
+</body>
+</html>
